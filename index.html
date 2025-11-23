@@ -1,0 +1,295 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TM Drawing Classifier (Hosted Model)</title>
+    <!-- Load Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom scrollbar for aesthetics */
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f3f4f6;
+        }
+        /* Style the webcam canvas to fit its container */
+        #webcamView canvas {
+            max-width: 100%;
+            height: auto;
+            border-radius: 0.5rem; /* rounded corners */
+        }
+    </style>
+</head>
+<body class="min-h-screen flex flex-col items-center p-4">
+
+    <!-- Header -->
+    <header class="w-full max-w-lg text-center mb-8">
+        <h1 class="text-4xl font-extrabold text-indigo-700">Drawing Classifier</h1>
+        <p class="text-gray-600 mt-2">Identify Circle, Rectangle, Triangle, Scissor, or Pencil using your custom model.</p>
+    </header>
+
+    <!-- Main Application Card -->
+    <main class="w-full max-w-lg bg-white shadow-xl rounded-xl p-6 transition-all duration-300">
+
+        <!-- Status & Loader -->
+        <div id="status" class="mb-4 p-3 rounded-lg text-sm text-center font-medium bg-yellow-100 text-yellow-800 transition-all duration-500">
+            Initializing... Please wait for the model to load.
+        </div>
+
+        <!-- Control Buttons -->
+        <div class="flex justify-center space-x-4 mb-6">
+            <button id="uploadButton" onclick="document.getElementById('imageUpload').click()" 
+                    class="cursor-pointer bg-indigo-600 hover:bg-indigo-700 text-white font-semibold py-3 px-4 rounded-lg shadow-md transition duration-300 transform hover:scale-105 text-sm md:text-base">
+                Upload Image
+            </button>
+            <button id="webcamButton" onclick="toggleWebcam()" 
+                    class="cursor-pointer bg-green-600 hover:bg-green-700 text-white font-semibold py-3 px-4 rounded-lg shadow-md transition duration-300 transform hover:scale-105 text-sm md:text-base">
+                Start Webcam
+            </button>
+        </div>
+        
+        <!-- Hidden File Input -->
+        <input type="file" id="imageUpload" accept="image/*" class="hidden" onchange="handleFileSelect(event)">
+        
+        <!-- Media Container (Webcam or Image Preview) -->
+        <div id="mediaContainer" class="flex justify-center mb-6 border-2 border-dashed border-gray-300 rounded-lg p-2 min-h-[250px] overflow-hidden">
+            <!-- Image Preview (Initial state: Hidden) -->
+            <img id="imagePreview" src="" alt="Image Preview" 
+                 class="max-w-full max-h-[300px] object-contain rounded-md hidden" 
+                 onerror="this.style.display='none'">
+            
+            <!-- Webcam View (Initial state: Hidden) -->
+            <div id="webcamView" class="hidden w-full h-full flex justify-center items-center text-gray-500">
+                Awaiting camera access...
+            </div>
+        </div>
+
+        <!-- Prediction Results Container -->
+        <div id="predictionResults" class="mt-4 space-y-2">
+            <h2 class="text-xl font-bold text-gray-800 border-b pb-1">Predictions</h2>
+            <!-- Results will be injected here -->
+        </div>
+
+    </main>
+
+    <!-- Load TensorFlow.js and Teachable Machine Libraries -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.4.0/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@0.8/dist/teachablemachine-image.min.js"></script>
+
+    <script type="text/javascript">
+        // --- CONSTANTS ---
+        const BASE_URL = 'https://teachablemachine.withgoogle.com/models/n4lo2Ykci/'; 
+        const MODEL_IMAGE_SIZE = 224;
+        
+        let model;
+        let webcam;
+        let isWebcamActive = false;
+        let isModelLoaded = false;
+
+        const statusElement = document.getElementById('status');
+        const imagePreview = document.getElementById('imagePreview');
+        const predictionResults = document.getElementById('predictionResults');
+        const webcamButton = document.getElementById('webcamButton');
+        const webcamView = document.getElementById('webcamView');
+
+        // --- CORE FUNCTIONS ---
+        async function init() {
+            try {
+                const modelPath = BASE_URL + 'model.json';
+                const metadataPath = BASE_URL + 'metadata.json';
+                
+                statusElement.innerHTML = 'Loading model from hosted URL...';
+                
+                model = await tmImage.load(modelPath, metadataPath);
+                
+                const totalClasses = model.getTotalClasses();
+                predictionResults.innerHTML = '<h2 class="text-xl font-bold text-gray-800 border-b pb-1">Predictions</h2>';
+                const classLabels = model.getClassLabels();
+                for (let i = 0; i < totalClasses; i++) {
+                    const resultDiv = document.createElement('div');
+                    resultDiv.id = `prediction-${i}`;
+                    resultDiv.className = 'text-gray-700 font-mono text-sm';
+                    const label = classLabels[i] || `Class ${i + 1}`;
+                    resultDiv.innerHTML = `${label}: <span class="font-bold text-gray-400">Awaiting input...</span>`;
+                    predictionResults.appendChild(resultDiv);
+                }
+
+                isModelLoaded = true;
+                statusElement.innerHTML = 'Model Ready. Use upload or start webcam.';
+                statusElement.className = statusElement.className.replace('bg-yellow-100', 'bg-green-100').replace('text-yellow-800', 'text-green-800');
+
+            } catch (error) {
+                statusElement.innerHTML = `ERROR: Failed to load model. Check console for details.`;
+                statusElement.className = statusElement.className.replace('bg-yellow-100', 'bg-red-100').replace('text-yellow-800', 'text-red-800');
+                console.error("Model loading error:", error);
+            }
+        }
+
+        async function predict(mediaElement) {
+            if (!model || !isModelLoaded) return;
+            
+            try {
+                const predictions = await model.predict(mediaElement);
+                const classLabels = model.getClassLabels();
+
+                if (!isWebcamActive) {
+                    statusElement.innerHTML = 'Prediction complete.';
+                    statusElement.className = statusElement.className.replace('bg-blue-100', 'bg-green-100').replace('text-blue-800', 'text-green-800');
+                }
+
+                predictions.sort((a, b) => b.probability - a.probability);
+
+                for (let i = 0; i < predictions.length; i++) {
+                    const p = predictions[i];
+                    const probability = (p.probability * 100).toFixed(2);
+                    const isTopPrediction = i === 0;
+                    const originalIndex = classLabels.indexOf(p.className);
+                    const div = document.getElementById(`prediction-${originalIndex}`);
+                    if (div) {
+                        div.innerHTML = `${p.className}: <span class="font-bold ${isTopPrediction ? 'text-indigo-600 text-lg' : 'text-gray-600'}">${probability}%</span>`;
+                    }
+                }
+                
+            } catch (error) {
+                if (!isWebcamActive) {
+                    statusElement.innerHTML = `ERROR: Prediction failed. See console for details.`;
+                    statusElement.className = statusElement.className.replace('bg-green-100', 'bg-red-100').replace('text-green-800', 'text-red-800');
+                }
+                console.error("Prediction error:", error);
+            }
+        }
+
+        // --- WEBCAM FUNCTIONS ---
+        async function loop() {
+            if (!isWebcamActive) return;
+            webcam.update();
+            await predict(webcam.canvas);
+            window.requestAnimationFrame(loop);
+        }
+
+        /** Starts the webcam and the prediction loop (rear camera on mobile) */
+        async function startWebcam() {
+            if (!isModelLoaded) {
+                statusElement.innerHTML = 'Model is still loading. Please wait.';
+                return;
+            }
+            
+            try {
+                isWebcamActive = true;
+                webcamButton.classList.replace('bg-green-600', 'bg-red-600');
+                webcamButton.classList.replace('hover:bg-green-700', 'hover:bg-red-700');
+                webcamButton.innerText = 'Stop Webcam';
+                
+                imagePreview.style.display = 'none';
+                webcamView.classList.remove('hidden');
+                webcamView.innerHTML = 'Awaiting camera access...';
+                statusElement.innerHTML = 'Requesting camera access...';
+                statusElement.className = statusElement.className.replace('bg-green-100', 'bg-blue-100').replace('text-green-800', 'text-blue-800');
+                
+                const flip = false; // Rear camera, do not mirror
+                webcam = new tmImage.Webcam(MODEL_IMAGE_SIZE, MODEL_IMAGE_SIZE, flip, {
+                    facingMode: "environment"
+                }); 
+                
+                try {
+                    await webcam.setup();
+                } catch (err) {
+                    console.warn("Rear camera not available, using front camera instead.");
+                    webcam = new tmImage.Webcam(MODEL_IMAGE_SIZE, MODEL_IMAGE_SIZE, true);
+                    await webcam.setup();
+                }
+
+                await webcam.play();
+                
+                webcamView.innerHTML = '';
+                webcamView.appendChild(webcam.canvas);
+                
+                window.requestAnimationFrame(loop);
+
+                statusElement.innerHTML = 'Webcam active. Real-time prediction running.';
+                statusElement.className = statusElement.className.replace('bg-blue-100', 'bg-green-100').replace('text-blue-800', 'text-green-800');
+                resetPredictionDisplay(model.getClassLabels());
+
+            } catch (e) {
+                statusElement.innerHTML = `ERROR: Failed to start webcam. Check camera permissions or if your device supports it.`;
+                statusElement.className = statusElement.className.replace('bg-blue-100', 'bg-red-100').replace('text-blue-800', 'text-red-800');
+                console.error("Webcam error:", e);
+                isWebcamActive = false;
+                webcamButton.classList.replace('bg-red-600', 'bg-green-600');
+                webcamButton.classList.replace('hover:bg-red-700', 'hover:bg-green-700');
+                webcamButton.innerText = 'Start Webcam';
+                webcamView.classList.add('hidden');
+                webcamView.innerHTML = 'Awaiting camera access...';
+            }
+        }
+
+        function stopWebcam() {
+            if (webcam) {
+                webcam.stop();
+                if (webcam.canvas && webcamView.contains(webcam.canvas)) {
+                    webcamView.removeChild(webcam.canvas);
+                }
+            }
+            isWebcamActive = false;
+            webcamButton.classList.replace('bg-red-600', 'bg-green-600');
+            webcamButton.classList.replace('hover:bg-red-700', 'hover:bg-green-700');
+            webcamButton.innerText = 'Start Webcam';
+            webcamView.classList.add('hidden');
+            webcamView.innerHTML = 'Awaiting camera access...';
+
+            statusElement.innerHTML = 'Model Ready. Use upload or start webcam.';
+            statusElement.className = statusElement.className.replace('bg-red-100', 'bg-green-100').replace('bg-blue-100', 'bg-green-100');
+            resetPredictionDisplay(model.getClassLabels());
+        }
+
+        function toggleWebcam() {
+            if (isWebcamActive) {
+                stopWebcam();
+            } else {
+                startWebcam();
+            }
+        }
+
+        function handleFileSelect(event) {
+            if (!isModelLoaded) {
+                statusElement.innerHTML = 'Model not loaded yet. Please wait.';
+                return;
+            }
+            if (isWebcamActive) stopWebcam();
+
+            const file = event.target.files[0];
+            if (!file) return;
+
+            statusElement.innerHTML = 'Image loaded. Predicting...';
+            statusElement.className = statusElement.className.replace('bg-green-100', 'bg-blue-100').replace('text-green-800', 'text-blue-800');
+
+            const reader = new FileReader();
+            
+            reader.onload = async (e) => {
+                imagePreview.src = e.target.result;
+                imagePreview.style.display = 'block';
+                webcamView.classList.add('hidden');
+                
+                resetPredictionDisplay(model.getClassLabels());
+
+                await new Promise(resolve => setTimeout(resolve, 50)); 
+                await predict(imagePreview);
+            };
+
+            reader.readAsDataURL(file);
+        }
+
+        function resetPredictionDisplay(classLabels) {
+            for (let i = 0; i < classLabels.length; i++) {
+                const div = document.getElementById(`prediction-${i}`);
+                if (div) {
+                    const label = classLabels[i] || `Class ${i + 1}`;
+                    div.innerHTML = `${label}: <span class="font-bold text-gray-400">Awaiting input...</span>`;
+                }
+            }
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
